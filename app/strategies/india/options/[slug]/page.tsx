@@ -6,6 +6,7 @@ import { createServiceClient } from "@/lib/admin/recommendations";
 import { getBenchmark } from "@/lib/strategies/fetch";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { getOptionsStrategyMeta } from "@/lib/strategies/options/meta";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export default async function OptionsShowcasePage({
 }) {
   const { slug } = await params;
   const admin = createServiceClient();
-  
+
   const { data: strategy } = await admin
     .from("options_strategies")
     .select("*")
@@ -25,96 +26,112 @@ export default async function OptionsShowcasePage({
 
   if (!strategy) notFound();
 
+  const meta = getOptionsStrategyMeta(strategy.slug);
+
   let chartSeries: ChartSeries[] = [];
   let benchmarkSeries: ChartSeries[] = [];
   let latestPnl = 0;
   let baseCapital = 500000;
-  let monthlyData: { month: string, pnl: number, returnPct: number }[] = [];
-  let dailyData: { date: string, pnl: number, returnPct: number }[] = [];
+  let monthlyData: { month: string; pnl: number; returnPct: number }[] = [];
+  let dailyData: { date: string; pnl: number; returnPct: number }[] = [];
   let startDateStr = "";
 
-  try {
-    const res = await fetch("http://80.225.214.33:8000/api/options/pnl", {
-      next: { revalidate: 0 },
-    });
-    
-    if (res.ok) {
-      const data = await res.json();
-      latestPnl = data.realized_pnl || 0;
-      baseCapital = data.current_balance || 500000; 
-      
-      if (data.history && data.history.length > 0) {
-        startDateStr = data.history[0].date;
-        
-        let mappedChart = data.history.map((p: any) => ({
-          date: p.date,
-          value: 100 + ((p.value / baseCapital) * 100)
-        }));
+  if (meta.hasLiveData) {
+    try {
+      const res = await fetch("http://80.225.214.33:8000/api/options/pnl", {
+        next: { revalidate: 0 },
+      });
 
-        const firstDate = new Date(startDateStr);
-        firstDate.setDate(firstDate.getDate() - 1);
-        const startDate = firstDate.toISOString().split("T")[0];
-        mappedChart.unshift({ date: startDate, value: 100 });
+      if (res.ok) {
+        const data = await res.json();
+        latestPnl = data.realized_pnl || 0;
+        baseCapital = data.current_balance || 500000;
 
-        chartSeries = [{
-          name: strategy.name,
-          color: "var(--color-foreground)",
-          data: mappedChart,
-          emphasis: "primary"
-        }];
+        if (data.history && data.history.length > 0) {
+          startDateStr = data.history[0].date;
 
-        const sortedHistory = [...data.history].sort((a: any, b: any) => a.date.localeCompare(b.date));
-        const months = Array.from(new Set(sortedHistory.map((p: any) => p.date.slice(0, 7)))).sort();
-        
-        let previousMonthCumulativePnl = 0;
-        months.forEach((month: any) => {
-          const monthData = sortedHistory.filter((p: any) => p.date.startsWith(month));
-          if (monthData.length === 0) return;
-          
-          const endOfMonthCumulativePnl = monthData[monthData.length - 1].value;
-          const pnlThisMonth = endOfMonthCumulativePnl - previousMonthCumulativePnl;
-          
-          monthlyData.push({
-            month,
-            pnl: pnlThisMonth,
-            returnPct: (pnlThisMonth / baseCapital) * 100
-          });
-          
-          previousMonthCumulativePnl = endOfMonthCumulativePnl;
-        });
-        monthlyData.reverse();
-
-        let prevCumulativePnl = 0;
-        data.history.forEach((p: any) => {
-          const dailyPnl = p.value - prevCumulativePnl;
-          dailyData.push({
+          let mappedChart = data.history.map((p: any) => ({
             date: p.date,
-            pnl: dailyPnl,
-            returnPct: (dailyPnl / baseCapital) * 100
+            value: 100 + ((p.value / baseCapital) * 100),
+          }));
+
+          const firstDate = new Date(startDateStr);
+          firstDate.setDate(firstDate.getDate() - 1);
+          const startDate = firstDate.toISOString().split("T")[0];
+          mappedChart.unshift({ date: startDate, value: 100 });
+
+          chartSeries = [
+            {
+              name: strategy.name,
+              color: "var(--color-foreground)",
+              data: mappedChart,
+              emphasis: "primary",
+            },
+          ];
+
+          const sortedHistory = [...data.history].sort(
+            (a: any, b: any) => a.date.localeCompare(b.date)
+          );
+          const months = Array.from(
+            new Set(sortedHistory.map((p: any) => p.date.slice(0, 9)))
+          ).sort();
+
+          let previousMonthCumulativePnl = 0;
+          months.forEach((month: any) => {
+            const monthData = sortedHistory.filter(
+              (p: any) => p.date.startsWith(month)
+            );
+            if (monthData.length === 0) return;
+
+            const endOfMonthCumulativePnl = monthData[
+              monthData.length - 1
+            ].value;
+            const pnlThisMonth = endOfMonthCumulativePnl - previousMonthCumulativePnl;
+
+            monthlyData.push({
+              month,
+              pnl: pnlThisMonth,
+              returnPct: (pnlThisMonth / baseCapital) * 100,
+            });
+
+            previousMonthCumulativePnl = endOfMonthCumulativePnl;
           });
-          prevCumulativePnl = p.value;
-        });
-        dailyData.reverse();
+          monthlyData.reverse();
+
+          let prevCumulativePnl = 0;
+          data.history.forEach((p: any) => {
+            const dailyPnl = p.value - prevCumulativePnl;
+            dailyData.push({
+              date: p.date,
+              pnl: dailyPnl,
+              returnPct: (dailyPnl / baseCapital) * 100,
+            });
+            prevCumulativePnl = p.value;
+          });
+          dailyData.reverse();
+        }
       }
+    } catch (error) {
+      console.error("Failed to connect to VM API", error);
     }
-  } catch (error) {
-    console.error("Failed to connect to VM API", error);
   }
 
-  if (startDateStr) {
+  if (startDateStr && meta.hasLiveData) {
     try {
       const benchRaw = await getBenchmark("NIFTY 50", startDateStr);
       if (benchRaw && benchRaw.length > 0) {
         const baseClose = benchRaw[0].close;
-        benchmarkSeries = [{
-          name: "NIFTY 50",
-          color: "#b08900",
-          data: benchRaw.map((p: any) => ({
-            date: p.date,
-            value: (100 * p.close) / baseClose
-          })),
-          emphasis: "secondary"
-        }];
+        benchmarkSeries = [
+          {
+            name: "NIFTY 50",
+            color: "#b08900",
+            data: benchRaw.map((p: any) => ({
+              date: p.date,
+              value: (100 * p.close) / baseClose,
+            })),
+            emphasis: "secondary",
+          },
+        ];
       }
     } catch (e) {
       console.error("Failed to fetch benchmark", e);
@@ -125,28 +142,42 @@ export default async function OptionsShowcasePage({
 
   const formatMonth = (monthStr: string) => {
     const d = new Date(monthStr + "-01T00:00:00Z");
-    return d.toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
+    return d.toLocaleDateString("en-IN", {
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
   };
 
   const formatDate = (dateStr: string) => {
     const d = new Date(dateStr + "T00:00:00Z");
-    return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    return d.toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
   };
 
   return (
     <main>
       <Container className="py-20">
-        {/* Title Only */}
-        <PageHeader title={strategy.name} />
+        <div className="flex flex-col sm:flex-row items-center gap-4">
+          <PageHeader title={strategy.name} />
+          {meta.badge && (
+            <span
+              className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-bold uppercase tracking-wider text-amber-300"
+            >
+              {meta.badge}
+            </span>
+          )}
+        </div>
 
-        {/* Intro Text (Removed max-w-3xl so it stretches full width) */}
+        {/* Intro Text */}
         <div className={`${typography.body} mt-6 space-y-4 text-secondary`}>
-          <p>
-            The Simplicial Nifty Directional strategy is a fully systematic, intraday model designed to capture high-conviction momentum moves. By filtering out low-probability market noise, the engine executes rules-based directional trades, completely removing human emotion from the process.
-          </p>
-          <p>
-            This strategy is designed for clients seeking aggressive, short-term capital appreciation with strict, automated risk management.
-          </p>
+          {meta.intro.map((text, i) => (
+            <p key={i}>{text}</p>
+          ))}
         </div>
 
         {/* Strategy Specifications */}
@@ -161,20 +192,22 @@ export default async function OptionsShowcasePage({
                 </tr>
               </thead>
               <tbody>
-                {[
-                  { param: "Instrument", detail: "NIFTY 50 Index Options" },
-                  { param: "Capital Required", detail: "₹2,00,000 (Recommended per lot)" },
-                  { param: "Max Open Positions", detail: "1 position at a time" },
-                  { param: "Expected Frequency", detail: "1 to 3 trades per day (dependent on volatility)" },
-                  { param: "Holding Period", detail: "Intraday Only (Zero overnight risk)" },
-                  { param: "Target Range", detail: "20% to 40% return on premium per trade" },
-                  { param: "Execution", detail: "Fully automated (Entry, Exits, and 15:15 Force-Close)" },
-                ].map((row) => (
-                  <tr key={row.param} className="border-b border-border last:border-0">
-                    <td className="px-6 py-3 font-medium text-foreground w-1/3">{row.param}</td>
-                    <td className="px-6 py-3 text-secondary">{row.detail}</td>
+                {meta.specs.length > 0 ? (
+                  meta.specs.map((row) => (
+                    <tr key={row.param} className="border-b border-border last:border-0">
+                      <td className="px-6 py-3 font-medium text-foreground w-1/3">
+                        {row.param}
+                      </td>
+                      <td className="px-6 py-3 text-secondary">{row.detail}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="2" className="px-6 py-3 text-center text-tertiary">
+                      No specifications available
+                    </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
@@ -188,41 +221,58 @@ export default async function OptionsShowcasePage({
                 <h2 className={`${typography.h3} text-foreground`}>Cumulative P&L</h2>
               </div>
               <div className="text-right">
-                <p className="text-xs uppercase tracking-wide text-tertiary">Total Realized P&L</p>
-                <p className={`text-4xl font-sans font-semibold tracking-tight ${latestPnl >= 0 ? "text-accent" : "text-tertiary"}`}>
+                <p className="text-xs uppercase tracking-wide text-tertiary">
+                  Total Realized P&L
+                </p>
+                <p
+                  className={`text-4xl font-sans font-semibold tracking-tight ${latestPnl >= 0 ? "text-accent" : "text-tertiary"}`}
+                >
                   {latestPnl >= 0 ? "+" : ""}₹{latestPnl.toLocaleString("en-IN")}
                 </p>
               </div>
             </div>
-            
+
             {allChartSeries.length >= 1 ? (
               <div>
                 <EquityCurveChart series={allChartSeries} height={280} />
                 <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-3 text-sm">
                   <span className="flex items-center gap-2 text-foreground">
-                    <span aria-hidden className="inline-block h-[3px] w-6 bg-foreground" />
+                    <span
+                      aria-hidden
+                      className="inline-block h-[3px] w-6 bg-foreground"
+                    />
                     <span>{strategy.name}</span>
                   </span>
                   {benchmarkSeries.length > 0 && (
                     <span className="flex items-center gap-2 text-foreground">
-                      <span aria-hidden className="inline-block h-[3px] w-6 border-t-2 border-dashed border-[#b08900]" />
+                      <span
+                        aria-hidden
+                        className="inline-block h-[3px] w-6 border-t-2 border-dashed border-[#b08900]"
+                      />
                       <span>NIFTY 50</span>
                     </span>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="h-[280px] flex items-center justify-center text-tertiary">
-                Waiting for data from VM...
+              <div
+                className="h-[280px] flex items-center justify-center text-tertiary"
+              >
+                {meta.hasLiveData
+                  ? "Waiting for data from VM..."
+                  : "Paper trade — no live P&L data yet."}
               </div>
             )}
           </div>
 
-          {monthlyData.length > 0 && (
+          {true ? (
             <div className="lg:col-span-1 rounded-md border border-border bg-surface px-6 py-6">
-              <h3 className="text-xs font-medium uppercase tracking-wide text-foreground">Monthly Returns</h3>
-              <p className="text-xs text-tertiary mt-1 mb-4">Capital Deployed: ₹{baseCapital.toLocaleString("en-IN")}</p>
-              
+              <h3 className="text-xs font-medium uppercase tracking-wide text-foreground">
+                Monthly Returns
+              </h3>
+              <p className="text-xs text-tertiary mt-1 mb-4">
+                Capital Deployed: ₹{baseCapital.toLocaleString("en-IN")}
+              </p>
               <div className="mt-4">
                 <table className="w-full text-sm">
                   <thead>
@@ -232,18 +282,48 @@ export default async function OptionsShowcasePage({
                     </tr>
                   </thead>
                   <tbody>
-                    {monthlyData.map((m) => (
-                      <tr key={m.month} className="border-b border-border last:border-0">
-                        <td className="py-2.5 text-foreground">{formatMonth(m.month)}</td>
-                        <td className={`py-2.5 text-right font-medium ${m.returnPct >= 0 ? "text-accent" : "text-tertiary"}`}>
-                          {m.returnPct >= 0 ? "+" : ""}{m.returnPct.toFixed(2)}%
+                    {monthlyData.length > 0 ? (
+                      monthlyData.map((m) => (
+                        <tr key={m.month} className="border-b border-border last:border-0">
+                          <td className="py-2.5 text-foreground">{formatMonth(m.month)}</td>
+                          <td
+                            className={`py-2.5 text-right font-medium ${m.returnPct >= 0 ? "text-accent" : "text-tertiary"}`}
+                          >
+                            {m.returnPct >= 0 ? "+" : ""}{m.returnPct.toFixed(2)}%
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan="2" className="py-2.5 text-center text-tertiary">
+                          No monthly returns yet
                         </td>
                       </tr>
-                    ))}
-                    <tr className="bg-surface-hover/50">
-                      <td className="py-2.5 font-medium text-foreground">Total</td>
-                      <td className={`py-2.5 text-right font-bold ${latestPnl >= 0 ? "text-accent" : "text-tertiary"}`}>
-                        {latestPnl >= 0 ? "+" : ""}{((latestPnl / baseCapital) * 100).toFixed(2)}%
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="lg:col-span-1 rounded-md border border-border bg-surface px-6 py-6">
+              <h3 className="text-xs font-medium uppercase tracking-wide text-foreground">
+                Monthly Returns
+              </h3>
+              <p className="text-xs text-tertiary mt-1 mb-4">
+                Capital Deployed: ₹{baseCapital.toLocaleString("en-IN")}
+              </p>
+              <div className="mt-4">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border">
+                      <th className="pb-2 text-left text-xs font-medium text-tertiary">Month</th>
+                      <th className="pb-2 text-right text-xs font-medium text-tertiary">Return</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td colSpan="2" className="py-2.5 text-center text-tertiary">
+                        No monthly returns yet
                       </td>
                     </tr>
                   </tbody>
@@ -251,13 +331,12 @@ export default async function OptionsShowcasePage({
               </div>
             </div>
           )}
-        </div>
 
-        {/* Day-wise Returns Dropdown */}
-        {dailyData.length > 0 && (
           <div className="mt-8">
             <details className="group rounded-md border border-border bg-surface">
-              <summary className="cursor-pointer list-none flex items-center justify-between px-6 py-4 text-sm font-medium text-foreground hover:text-accent transition-colors">
+              <summary
+                className="cursor-pointer list-none flex items-center justify-between px-6 py-4 text-sm font-medium text-foreground hover:text-accent transition-colors"
+              >
                 <span className="flex items-center gap-2">
                   <span className="transition-transform group-open:rotate-90">▶</span>
                   View Day-wise Returns
@@ -273,45 +352,60 @@ export default async function OptionsShowcasePage({
                     </tr>
                   </thead>
                   <tbody>
-                    {dailyData.map((d, i) => (
-                      <tr key={i} className="border-b border-border last:border-0">
-                        <td className="px-6 py-3 text-foreground">{formatDate(d.date)}</td>
-                        <td className={`px-6 py-3 text-right font-medium ${d.pnl >= 0 ? "text-accent" : "text-tertiary"}`}>
-                          {d.pnl >= 0 ? "+" : ""}₹{d.pnl.toLocaleString("en-IN")}
-                        </td>
-                        <td className={`px-6 py-3 text-right font-medium ${d.returnPct >= 0 ? "text-accent" : "text-tertiary"}`}>
-                          {d.returnPct >= 0 ? "+" : ""}{d.returnPct.toFixed(2)}%
+                    {dailyData.length > 0 ? (
+                      dailyData.map((d, i) => (
+                        <tr key={i} className="border-b border-border last:border-0">
+                          <td className="px-6 py-3 text-foreground">
+                            {formatDate(d.date)}
+                          </td>
+                          <td
+                            className={`px-6 py-3 text-right font-medium ${d.pnl >= 0 ? "text-accent" : "text-tertiary"}`}
+                          >
+                            {d.pnl >= 0 ? "+" : ""}₹{d.pnl.toLocaleString("en-IN")}
+                          </td>
+                          <td
+                            className={`px-6 py-3 text-right font-medium ${d.returnPct >= 0 ? "text-accent" : "text-tertiary"}`}
+                          >
+                            {d.returnPct >= 0 ? "+" : ""}{d.returnPct.toFixed(2)}%
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan="3" className="py-4 text-center text-tertiary">
+                          No daily returns yet
                         </td>
                       </tr>
-                    ))}
+                    )}
                   </tbody>
                 </table>
               </div>
             </details>
           </div>
-        )}
 
-        {/* Subscribe Section */}
-        <div className="mt-16 max-w-xl">
-          <div className="rounded-md border border-border bg-surface p-8 flex flex-col items-start">
-            <h3 className={`${typography.h3} text-foreground`}>Subscribe to Options</h3>
-            <p className={`${typography.body} mt-2 text-secondary flex-1`}>
-              Get real-time access to our high-probability options setups. 
-              Reach out to us to discuss allocations and subscription details.
-            </p>
-            <Link 
-              href={strategy.contact_url || "/contact"} 
-              className="mt-6 inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:opacity-90"
-            >
-              Contact Us
-            </Link>
+          {/* Subscribe Section */}
+          <div className="mt-16 max-w-xl">
+            <div className="rounded-md border border-border bg-surface p-8 flex flex-col items-start">
+              <h3 className={`${typography.h3} text-foreground`}>Subscribe to Options</h3>
+              <p className={`${typography.body} mt-2 text-secondary flex-1`}>
+                Get real-time access to our high-probability options setups.
+                Reach out to us to discuss allocations and subscription details.
+              </p>
+              <Link
+                href={strategy.contact_url || "/contact"}
+                className="mt-6 inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:opacity-90"
+              >
+                Contact Us
+              </Link>
+            </div>
           </div>
-        </div>
 
-        <p className={`${typography.body} mt-8 text-tertiary text-sm`}>
-          Past performance does not indicate future results. Options trading involves significant risk.
-        </p>
-      </Container>
+          <p className={`${typography.body} mt-8 text-tertiary text-sm`}>
+            Past performance does not indicate future results. Options trading involves
+            significant risk.
+          </p>
+        </Container>
+      </main>
     </main>
   );
 }
