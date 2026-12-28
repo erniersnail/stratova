@@ -1,18 +1,22 @@
 export type OptionsStrategyMeta = {
+  displayName?: string;
   benchmark: string;
   risk: string;
   badge: string | null;
   hasLiveData: boolean;
+  defaultCapital: number;
   intro: string[];
   specs: { param: string; detail: string }[];
 };
 
 export const OPTIONS_STRATEGY_META: Record<string, OptionsStrategyMeta> = {
-  niftyOptionsAlpha: {
+  "nifty-options-alpha": {
+    displayName: "Simplicial Nifty Directional",
     benchmark: "NIFTY 50",
     risk: "High risk",
     badge: null,
     hasLiveData: true,
+    defaultCapital: 200000,
     intro: [
       "The Simplicial Nifty Directional strategy is a fully systematic, intraday model designed to capture high-conviction momentum moves. By filtering out low-probability market noise, the engine executes rules-based directional trades, completely removing human emotion from the process.",
       "This strategy is designed for clients seeking aggressive, short-term capital appreciation with strict, automated risk management.",
@@ -27,11 +31,13 @@ export const OPTIONS_STRATEGY_META: Record<string, OptionsStrategyMeta> = {
       { param: "Execution", detail: "Fully automated (Entry, Exits, and 15:15 Force-Close)" },
     ],
   },
-  expiryMeanReversionPaper: {
+  "expiry-mean-reversion-paper": {
+    displayName: "NIFTY & SENSEX Expiry Fade",
     benchmark: "NIFTY 50 / SENSEX",
     risk: "High risk",
     badge: null,
     hasLiveData: false,
+    defaultCapital: 200000,
     intro: [
       "Systematic Tuesday (NIFTY) & Thursday (SENSEX) expiry-day mean-reversion fade.",
     ],
@@ -53,6 +59,7 @@ export function getOptionsStrategyMeta(slug: string): OptionsStrategyMeta {
     risk: "High risk",
     badge: null,
     hasLiveData: false,
+    defaultCapital: 200000,
     intro: ["Strategy details are being finalised."],
     specs: [],
   };
