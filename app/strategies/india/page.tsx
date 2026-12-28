@@ -4,6 +4,8 @@ import Container from "@/components/layout/Container";
 import StrategyCard from "@/components/strategies/StrategyCard";
 import Link from "next/link";
 import { createServiceClient } from "@/lib/admin/recommendations";
+import OptionsStrategyCard from "@/components/strategies/OptionsStrategyCard";
+import { getOptionsStrategyMeta } from "@/lib/strategies/options/meta";
 import {
   getPublicStrategiesByRegion,
   getStrategyPerformance,
@@ -117,44 +119,25 @@ export default async function IndiaStrategiesPage() {
               ))}
 
               {/* Options Strategies */}
-              {optionsStrategies?.map((opt) => (
-                <li key={opt.id} className="h-full">
-                  <Link href={`/strategies/india/options/${opt.slug}`} className="group flex flex-col justify-between h-full rounded-lg border border-border bg-surface p-6 transition-colors hover:border-foreground">
-                    <div>
-                      <div className="flex items-start justify-between gap-4">
-                        <h2 className="text-xl font-semibold tracking-tight text-foreground mt-1">{opt.name}</h2>
-                        
-                        <div className="text-right flex flex-col items-end">
-                          <p className={`text-sm font-medium ${optionsReturn >= 0 ? "text-accent" : "text-tertiary"}`}>
-                            {optionsReturn >= 0 ? "+" : ""}{optionsReturn.toFixed(2)}%
-                          </p>
-                          <div className="my-1">
-                            <Sparkline data={optionsSparkline} />
-                          </div>
-                          {/* Changed text-tertiary to text-foreground */}
-                          <p className="text-[10px] font-medium uppercase tracking-wider text-foreground">Since inception</p>
-                        </div>
-                      </div>
-                      <p className="mt-4 text-sm text-secondary">{opt.description}</p>
-                    </div>
-                    
-                    <dl className="mt-6 space-y-2 text-sm">
-                      <div className="flex justify-between gap-4">
-                        <dt className="text-white font-medium">Benchmark</dt>
-                        <dd className="text-white font-medium">NIFTY 50</dd>
-                      </div>
-                      <div className="flex justify-between gap-4">
-                        <dt className="text-white font-medium">Risk</dt>
-                        <dd className="text-white font-medium capitalize">High risk</dd>
-                      </div>
-                      <div className="flex justify-between gap-4">
-                        <dt className="text-white font-medium">Investors</dt>
-                        <dd className="text-white font-medium">0</dd>
-                      </div>
-                    </dl>
-                  </Link>
-                </li>
-              ))}
+              {optionsStrategies?.map((opt) => {
+                const meta = getOptionsStrategyMeta(opt.slug);
+                const hasLiveData = opt.slug === "nifty-options-alpha" && optionsSparkline.length > 0;
+                return (
+                  <li key={opt.id} className="h-full">
+                    <OptionsStrategyCard
+                      name={opt.name}
+                      description={opt.description}
+                      href={`/strategies/india/options/${opt.slug}`}
+                      returnPct={hasLiveData ? optionsReturn : null}
+                      sparkline={hasLiveData ? optionsSparkline.map((p) => p.value) : []}
+                      benchmark={meta.benchmark}
+                      risk={meta.risk}
+                      investors={0}
+                      badge={meta.badge}
+                    />
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

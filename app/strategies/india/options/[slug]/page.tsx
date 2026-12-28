@@ -406,6 +406,5 @@ export default async function OptionsShowcasePage({
           </p>
         </Container>
       </main>
-    </main>
   );
 }
