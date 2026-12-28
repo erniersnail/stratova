@@ -28,9 +28,9 @@ export default async function OptionsShowcasePage({
 
   const meta = getOptionsStrategyMeta(strategy.slug);
   
-  let paperDailyRows: { date: string; dailyPnl: string; cumulativePnl: string }[] = [];
+  let paperDailyRows: { date: string; dailyPnl: number; cumulativePnl: number }[] = [];
   let paperMonthlyData: { month: string; returnPnl: number; returnPct: number }[] = [];
-  let paperDailyData: { date: string; dailyPnl: string; returnPct: number }[] = [];
+  let paperDailyData: { date: string; dailyPnl: number; returnPct: number }[] = [];
   let paperChartSeries: ChartSeries[] = [];
 
   if (slug === 'nifty-options-alpha') {
@@ -274,7 +274,7 @@ export default async function OptionsShowcasePage({
                   ))
                 ) : (
                   <tr>
-                    <td colSpan="2" className="px-6 py-3 text-center text-tertiary">
+                    <td colSpan={2} className="px-6 py-3 text-center text-tertiary">
                       No specifications available
                     </td>
                   </tr>
@@ -366,7 +366,7 @@ export default async function OptionsShowcasePage({
                       ))
                     ) : (
                       <tr>
-                        <td colSpan="2" className="py-2.5 text-center text-tertiary">
+                        <td colSpan={2} className="py-2.5 text-center text-tertiary">
                           No monthly returns yet
                         </td>
                       </tr>
@@ -393,7 +393,7 @@ export default async function OptionsShowcasePage({
                   </thead>
                   <tbody>
                     <tr>
-                      <td colSpan="2" className="py-2.5 text-center text-tertiary">
+                      <td colSpan={2} className="py-2.5 text-center text-tertiary">
                         No monthly returns yet
                       </td>
                     </tr>
@@ -443,7 +443,7 @@ export default async function OptionsShowcasePage({
                       ))
                     ) : (
                       <tr>
-                        <td colSpan="3" className="py-4 text-center text-tertiary">
+                        <td colSpan={3} className="py-4 text-center text-tertiary">
                           No daily returns yet
                         </td>
                       </tr>
@@ -469,6 +469,8 @@ export default async function OptionsShowcasePage({
                 Contact Us
               </Link>
             </div>
+          </div>
+
           </div>
 
           <p className={`${typography.body} mt-8 text-tertiary text-sm`}>
