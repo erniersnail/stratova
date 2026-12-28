@@ -27,6 +27,77 @@ export default async function OptionsShowcasePage({
   if (!strategy) notFound();
 
   const meta = getOptionsStrategyMeta(strategy.slug);
+  
+  let paperDailyRows: { date: string; dailyPnl: string; cumulativePnl: string }[] = [];
+  let paperMonthlyData: { month: string; returnPnl: number; returnPct: number }[] = [];
+  let paperDailyData: { date: string; dailyPnl: string; returnPct: number }[] = [];
+  let paperChartSeries: ChartSeries[] = [];
+
+  if (slug === 'nifty-options-alpha') {
+    try {
+      const { data: paperStrategy } = await admin
+        .from('options_strategies')
+        .select('*')
+        .eq('slug', 'expiry-mean-reversion-paper')
+        .single();
+      if (paperStrategy) {
+        const { data: perfRows } = await admin
+          .from('options_performance')
+          .select('*')
+          .eq('strategy_id', paperStrategy.id)
+          .order('date', { ascending: true });
+        if (perfRows && perfRows.length > 0) {
+          const dailyRows = perfRows.map((row, idx, arr) => {
+            const cumulative = Number(row.cumulative_pnl);
+            const prev = idx > 0 ? Number(arr[idx - 1].cumulative_pnl) : 0;
+            return {
+              date: row.date,
+              dailyPnl: +(cumulative - prev).toFixed(2),
+              cumulativePnl: +cumulative.toFixed(2),
+            };
+          });
+          paperDailyRows = dailyRows;
+          
+          const monthlyMap = new Map<string, { first: number; last: number }>();
+          dailyRows.forEach((d) => {
+            const monthKey = d.date.slice(0, 7);
+            if (!monthlyMap.has(monthKey)) {
+              monthlyMap.set(monthKey, { first: d.cumulativePnl, last: d.cumulativePnl });
+            } else {
+              const existing = monthlyMap.get(monthKey)!;
+              existing.last = d.cumulativePnl;
+            }
+          });
+          const sortedMonths = Array.from(monthlyMap.keys()).sort().reverse();
+          let prevMonthCumulative = 0;
+          paperMonthlyData = sortedMonths.map((month) => {
+            const data = monthlyMap.get(month)!;
+            const pnlThisMonth = data.last - prevMonthCumulative;
+            const returnPct = (pnlThisMonth / 200000) * 100;
+            prevMonthCumulative = data.last;
+            return { month, returnPnl: pnlThisMonth, returnPct: +returnPct.toFixed(2) };
+          });
+          
+          paperDailyData = dailyRows.map((d) => ({
+            date: d.date,
+            dailyPnl: d.dailyPnl,
+            returnPct: +((d.dailyPnl / 200000) * 100).toFixed(2),
+          }));
+          
+          paperChartSeries = [
+            {
+              name: paperStrategy.name,
+              color: "var(--color-foreground)",
+              data: paperDailyRows.map(d => ({ date: d.date, value: d.cumulativePnl })),
+              emphasis: "primary",
+            },
+          ];
+        }
+      }
+    } catch (e) {
+      console.error("Failed to fetch paper performance", e);
+    }
+  }
 
   let chartSeries: ChartSeries[] = [];
   let benchmarkSeries: ChartSeries[] = [];

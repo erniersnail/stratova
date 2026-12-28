@@ -119,7 +119,7 @@ export default async function IndiaStrategiesPage() {
               ))}
 
               {/* Options Strategies */}
-              {optionsStrategies?.map((opt) => {
+              {optionsStrategies?.filter((opt) => opt.slug !== 'expiry-mean-reversion-paper')?.map((opt) => {
                 const meta = getOptionsStrategyMeta(opt.slug);
                 const hasLiveData = opt.slug === "nifty-options-alpha" && optionsSparkline.length > 0;
                 return (
