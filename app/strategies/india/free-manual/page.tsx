@@ -10,8 +10,27 @@ export const metadata = { title: "Free Research Picks — Simplicial Capital" };
 
 const WINDOW_START = "2026-08-03";
 
-function fmt(v: number): string {
-  return `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+type TradeSide = "BUY" | "SELL";
+
+function normalizeSide(side: unknown): TradeSide {
+  return String(side ?? "BUY").trim().toUpperCase() === "SELL" ? "SELL" : "BUY";
+}
+
+function SideBadge({ side }: { side: unknown }) {
+  const normalized = normalizeSide(side);
+  const isSell = normalized === "SELL";
+
+  return (
+    <span
+      className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium tracking-wide ${
+        isSell
+          ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+          : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+      }`}
+    >
+      {normalized}
+    </span>
+  );
 }
 
 export default async function FreeManualStrategyPage() {
@@ -20,14 +39,14 @@ export default async function FreeManualStrategyPage() {
 
   const openTrades = trades?.filter(t => t.status === "OPEN") || [];
   const closedTrades = trades?.filter(t => t.status !== "OPEN") || [];
-  
+
   const totalClosed = closedTrades.length;
   const wins = closedTrades.filter(t => t.status === "CLOSED_TARGET").length;
   const winRate = totalClosed > 0 ? ((wins / totalClosed) * 100).toFixed(1) : "0.0";
 
   const strategy = await getStrategyBySlug("free-manual");
   let chartSeries: ChartSeries[] = [];
-  
+
   if (strategy) {
     // 1. Fetch Portfolio Data
     const { data: perf } = await admin
@@ -87,7 +106,7 @@ export default async function FreeManualStrategyPage() {
     <main>
       <Container className="py-20">
         <PageHeader title="Free Research Picks" description="High-conviction ideas with absolute targets and strict stop losses." />
-        
+
         <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-3">
           <div className="rounded-md border border-border bg-surface p-5">
             <p className="text-xs uppercase tracking-wide text-tertiary">Win Rate</p>
@@ -107,7 +126,7 @@ export default async function FreeManualStrategyPage() {
           <div className="mt-12 rounded-md border border-border bg-surface px-6 py-6">
             <h2 className={`${typography.h3} text-foreground mb-6`}>₹1,00,000 Portfolio Performance</h2>
             <EquityCurveChart series={chartSeries} height={280} />
-            
+
             {/* Legend matching the generic page */}
             <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-3 text-sm">
               <span className="flex items-center gap-2 text-foreground">
@@ -131,6 +150,7 @@ export default async function FreeManualStrategyPage() {
               <thead>
                 <tr className="border-b border-border text-xs uppercase tracking-wider text-tertiary">
                   <th className="px-4 py-3 text-left">Symbol</th>
+                  <th className="px-4 py-3 text-left">Side</th>
                   <th className="px-4 py-3 text-left">Entry Date</th>
                   <th className="px-4 py-3 text-left">Entry Price</th>
                   <th className="px-4 py-3 text-left">Target</th>
@@ -141,6 +161,9 @@ export default async function FreeManualStrategyPage() {
                 {openTrades.map((t) => (
                   <tr key={t.id} className="border-b border-border last:border-0">
                     <td className="px-4 py-3 font-medium text-foreground">{t.symbol}</td>
+                    <td className="px-4 py-3">
+                      <SideBadge side={t.side} />
+                    </td>
                     <td className="px-4 py-3 text-secondary">{t.entry_date}</td>
                     <td className="px-4 py-3 text-secondary">₹{Number(t.entry_price).toFixed(2)}</td>
                     <td className="px-4 py-3 text-accent font-medium">₹{Number(t.target_price).toFixed(2)}</td>
@@ -159,6 +182,7 @@ export default async function FreeManualStrategyPage() {
               <thead>
                 <tr className="border-b border-border text-xs uppercase tracking-wider text-tertiary">
                   <th className="px-4 py-3 text-left">Symbol</th>
+                  <th className="px-4 py-3 text-left">Side</th>
                   <th className="px-4 py-3 text-left">Entry</th>
                   <th className="px-4 py-3 text-left">Exit</th>
                   <th className="px-4 py-3 text-left">Result</th>
@@ -169,6 +193,9 @@ export default async function FreeManualStrategyPage() {
                 {closedTrades.map((t) => (
                   <tr key={t.id} className="border-b border-border last:border-0">
                     <td className="px-4 py-3 font-medium text-foreground">{t.symbol}</td>
+                    <td className="px-4 py-3">
+                      <SideBadge side={t.side} />
+                    </td>
                     <td className="px-4 py-3 text-secondary">₹{Number(t.entry_price).toFixed(2)}</td>
                     <td className="px-4 py-3 text-secondary">₹{Number(t.exit_price).toFixed(2)}</td>
                     <td className="px-4 py-3">
