@@ -4,6 +4,7 @@ import Container from "@/components/layout/Container";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/admin/recommendations";
 import { revalidatePath } from "next/cache";
+import SymbolCombobox from "@/components/admin/SymbolCombobox";
 
 export const metadata: Metadata = { title: "Manual Trades — Admin" };
 
@@ -19,9 +20,11 @@ async function addTrade(formData: FormData) {
   "use server";
   await requireAdmin();
   const admin = createServiceClient();
-  
-  const symbol = String(formData.get("symbol")).toUpperCase();
-  const entry_date = String(formData.get("entry_date"));
+
+  const symbol = String(formData.get("symbol") ?? "").trim().toUpperCase();
+  const rawSide = String(formData.get("side") ?? "BUY").trim().toUpperCase();
+  const side = rawSide === "SELL" ? "SELL" : "BUY";
+  const entry_date = String(formData.get("entry_date") ?? "");
   const entry_price = Number(formData.get("entry_price"));
   const target_price = Number(formData.get("target_price"));
   const stop_loss_price = Number(formData.get("stop_loss_price"));
@@ -31,11 +34,17 @@ async function addTrade(formData: FormData) {
   }
 
   await admin.from("manual_trades").insert({
-    symbol, entry_date, entry_price, target_price, stop_loss_price, status: "OPEN"
+    symbol,
+    side,
+    entry_date,
+    entry_price,
+    target_price,
+    stop_loss_price,
+    status: "OPEN",
   });
 
   revalidatePath("/admin/manual-trades");
-  revalidatePath("/strategies/free-manual");
+  revalidatePath("/strategies/india/free-manual");
 }
 
 export default async function AdminManualTradesPage() {
@@ -50,10 +59,21 @@ export default async function AdminManualTradesPage() {
 
       <div className="mt-8 rounded-md border border-border bg-surface p-6">
         <h2 className="text-lg font-medium text-foreground">Add New Trade</h2>
-        <form action={addTrade} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-5 items-end">
-          <div>
+        <form action={addTrade} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-6 items-end">
+          <div className="sm:col-span-2">
             <label className="text-xs text-secondary">Symbol</label>
-            <input name="symbol" required placeholder="MARICO" className="mt-1 w-full rounded border border-border bg-background px-3 py-2 text-sm" />
+            <SymbolCombobox name="symbol" placeholder="Search NSE symbol (e.g. TIINDIA)" required/>
+          </div>
+          <div>
+            <label className="text-xs text-secondary">Side</label>
+            <select
+              name="side"
+              defaultValue="BUY"
+              className="mt-1 w-full rounded border border-border bg-background px-3 py-2 text-sm"
+            >
+              <option value="BUY">BUY (Long)</option>
+              <option value="SELL">SELL (Short)</option>
+            </select>
           </div>
           <div>
             <label className="text-xs text-secondary">Entry Date</label>
@@ -71,7 +91,7 @@ export default async function AdminManualTradesPage() {
             <label className="text-xs text-secondary">Stop Loss</label>
             <input type="number" step="0.01" name="stop_loss_price" required placeholder="95.00" className="mt-1 w-full rounded border border-border bg-background px-3 py-2 text-sm" />
           </div>
-          <div className="sm:col-span-5 mt-2">
+          <div className="sm:col-span-6 mt-2">
             <button type="submit" className="rounded-md bg-foreground px-6 py-2.5 text-sm font-medium text-background hover:opacity-90">
               Add Trade
             </button>
@@ -87,6 +107,7 @@ export default async function AdminManualTradesPage() {
               <tr className="border-b border-border text-xs uppercase tracking-wider text-tertiary">
                 <th className="px-4 py-3">Date</th>
                 <th className="px-4 py-3">Symbol</th>
+                <th className="px-4 py-3">Side</th>
                 <th className="px-4 py-3">Entry</th>
                 <th className="px-4 py-3">Target</th>
                 <th className="px-4 py-3">Stop Loss</th>
@@ -94,20 +115,34 @@ export default async function AdminManualTradesPage() {
               </tr>
             </thead>
             <tbody>
-              {trades?.map((t) => (
-                <tr key={t.id} className="border-b border-border last:border-0">
-                  <td className="px-4 py-3">{t.entry_date}</td>
-                  <td className="px-4 py-3 font-medium">{t.symbol}</td>
-                  <td className="px-4 py-3">₹{Number(t.entry_price).toFixed(2)}</td>
-                  <td className="px-4 py-3">₹{Number(t.target_price).toFixed(2)}</td>
-                  <td className="px-4 py-3">₹{Number(t.stop_loss_price).toFixed(2)}</td>
-                  <td className="px-4 py-3">
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${t.status === "OPEN" ? "bg-accent/10 text-accent" : "bg-surface-hover text-tertiary"}`}>
-                      {t.status}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              {trades?.map((t) => {
+                const side = String(t.side ?? "BUY").toUpperCase() === "SELL" ? "SELL" : "BUY";
+                return (
+                  <tr key={t.id} className="border-b border-border last:border-0">
+                    <td className="px-4 py-3">{t.entry_date}</td>
+                    <td className="px-4 py-3 font-medium">{t.symbol}</td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`inline-flex rounded border px-2 py-0.5 text-xs font-medium ${
+                          side === "SELL"
+                            ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                            : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                        }`}
+                      >
+                        {side}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">₹{Number(t.entry_price).toFixed(2)}</td>
+                    <td className="px-4 py-3">₹{Number(t.target_price).toFixed(2)}</td>
+                    <td className="px-4 py-3">₹{Number(t.stop_loss_price).toFixed(2)}</td>
+                    <td className="px-4 py-3">
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${t.status === "OPEN" ? "bg-accent/10 text-accent" : "bg-surface-hover text-tertiary"}`}>
+                        {t.status}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
