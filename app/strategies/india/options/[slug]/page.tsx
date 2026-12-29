@@ -121,6 +121,28 @@ async function fetchStoredPerformance(
   }
 }
 
+async function fetchNiftyBenchmark(startDate: string): Promise<ChartSeries[]> {
+  try {
+    const benchRaw = await getBenchmark("NIFTY 50", startDate);
+    if (!benchRaw || benchRaw.length === 0) return [];
+    const baseClose = benchRaw[0].close;
+    return [
+      {
+        name: "NIFTY 50",
+        color: "#b08900",
+        data: benchRaw.map((p: { date: string; close: number }) => ({
+          date: p.date,
+          value: (100 * p.close) / baseClose,
+        })),
+        emphasis: "secondary",
+      },
+    ];
+  } catch (e) {
+    console.error("Failed to fetch benchmark", e);
+    return [];
+  }
+}
+
 export default async function OptionsShowcasePage({
   params,
 }: {
@@ -184,25 +206,7 @@ export default async function OptionsShowcasePage({
     }
 
     if (startDateStr) {
-      try {
-        const benchRaw = await getBenchmark("NIFTY 50", startDateStr);
-        if (benchRaw && benchRaw.length > 0) {
-          const baseClose = benchRaw[0].close;
-          benchmarkSeries = [
-            {
-              name: "NIFTY 50",
-              color: "#b08900",
-              data: benchRaw.map((p: { date: string; close: number }) => ({
-                date: p.date,
-                value: (100 * p.close) / baseClose,
-              })),
-              emphasis: "secondary",
-            },
-          ];
-        }
-      } catch (e) {
-        console.error("Failed to fetch benchmark", e);
-      }
+      benchmarkSeries = await fetchNiftyBenchmark(startDateStr);
     }
   } else {
     const bundle = await fetchStoredPerformance(
@@ -215,6 +219,11 @@ export default async function OptionsShowcasePage({
     latestPnl = bundle.latestPnl;
     monthlyData = bundle.monthlyData;
     dailyData = bundle.dailyData;
+
+    const firstDate = bundle.dailyData[bundle.dailyData.length - 1]?.date;
+    if (firstDate) {
+      benchmarkSeries = await fetchNiftyBenchmark(firstDate);
+    }
   }
 
   // Nested sub-strategy section on nifty-options-alpha using its own options_performance rows.
@@ -222,6 +231,7 @@ export default async function OptionsShowcasePage({
   const nestedName = nestedMeta.displayName ?? "NIFTY & SENSEX Expiry Fade";
   const nestedCapital = nestedMeta.defaultCapital;
   let nestedPerf: PerformanceBundle | null = null;
+  let nestedBenchmarkSeries: ChartSeries[] = [];
 
   if (slug === "nifty-options-alpha") {
     try {
@@ -238,6 +248,10 @@ export default async function OptionsShowcasePage({
           nestedName,
           nestedCapital,
         );
+        const nestedFirstDate = nestedPerf.dailyData[nestedPerf.dailyData.length - 1]?.date;
+        if (nestedFirstDate) {
+          nestedBenchmarkSeries = await fetchNiftyBenchmark(nestedFirstDate);
+        }
       }
     } catch (e) {
       console.error("Failed to fetch nested expiry fade strategy", e);
@@ -502,7 +516,10 @@ export default async function OptionsShowcasePage({
                 </div>
 
                 <div>
-                  <EquityCurveChart series={nestedPerf.chartSeries} height={240} />
+                  <EquityCurveChart
+                    series={[...nestedPerf.chartSeries, ...nestedBenchmarkSeries]}
+                    height={240}
+                  />
                   <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-3 text-sm">
                     <span className="flex items-center gap-2 text-foreground">
                       <span
@@ -511,6 +528,15 @@ export default async function OptionsShowcasePage({
                       />
                       <span>{nestedName}</span>
                     </span>
+                    {nestedBenchmarkSeries.length > 0 && (
+                      <span className="flex items-center gap-2 text-foreground">
+                        <span
+                          aria-hidden
+                          className="inline-block h-[3px] w-6 border-t-2 border-dashed border-[#b08900]"
+                        />
+                        <span>NIFTY 50</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
