@@ -1,4 +1,4 @@
-﻿import Container from "@/components/layout/Container";
+import Container from "@/components/layout/Container";
 import PageHeader from "@/components/common/PageHeader";
 import { createServiceClient } from "@/lib/admin/recommendations";
 import { typography } from "@/lib/typography";
@@ -14,6 +14,16 @@ type TradeSide = "BUY" | "SELL";
 
 function normalizeSide(side: unknown): TradeSide {
   return String(side ?? "BUY").trim().toUpperCase() === "SELL" ? "SELL" : "BUY";
+}
+
+function normalizeSymbolKey(symbol: unknown): string {
+  return String(symbol ?? "").trim().toUpperCase().replace(/\.NS$/i, "");
+}
+
+function toPositivePrice(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? num : null;
 }
 
 function SideBadge({ side }: { side: unknown }) {
@@ -39,6 +49,38 @@ export default async function FreeManualStrategyPage() {
 
   const openTrades = trades?.filter(t => t.status === "OPEN") || [];
   const closedTrades = trades?.filter(t => t.status !== "OPEN") || [];
+
+  // Fallback to latest active recommendations.current_price (same column used by
+  // /strategies/[region]/[slug] and /dashboard) when manual_trades.current_price is absent.
+  const recPriceBySymbol = new Map<string, number>();
+  const symbolsNeedingPrice = Array.from(
+    new Set(
+      openTrades
+        .filter((t) => toPositivePrice(t.current_price) === null && t.symbol)
+        .map((t) => normalizeSymbolKey(t.symbol)),
+    ),
+  );
+
+  if (symbolsNeedingPrice.length > 0) {
+    const querySymbols = Array.from(
+      new Set(symbolsNeedingPrice.flatMap((sym) => [sym, `${sym}.NS`])),
+    );
+    const { data: recPrices } = await admin
+      .from("recommendations")
+      .select("symbol, current_price, as_of")
+      .in("symbol", querySymbols)
+      .is("removed_at", null)
+      .not("current_price", "is", null)
+      .order("as_of", { ascending: false });
+
+    for (const row of recPrices ?? []) {
+      const key = normalizeSymbolKey(row.symbol);
+      const price = toPositivePrice(row.current_price);
+      if (key && price !== null && !recPriceBySymbol.has(key)) {
+        recPriceBySymbol.set(key, price);
+      }
+    }
+  }
 
   const totalClosed = closedTrades.length;
   const wins = closedTrades.filter(t => t.status === "CLOSED_TARGET").length;
@@ -153,23 +195,34 @@ export default async function FreeManualStrategyPage() {
                   <th className="px-4 py-3 text-left">Side</th>
                   <th className="px-4 py-3 text-left">Entry Date</th>
                   <th className="px-4 py-3 text-left">Entry Price</th>
+                  <th className="px-4 py-3 text-left">Current Price</th>
                   <th className="px-4 py-3 text-left">Target</th>
                   <th className="px-4 py-3 text-left">Stop Loss</th>
                 </tr>
               </thead>
               <tbody>
-                {openTrades.map((t) => (
-                  <tr key={t.id} className="border-b border-border last:border-0">
-                    <td className="px-4 py-3 font-medium text-foreground">{t.symbol}</td>
-                    <td className="px-4 py-3">
-                      <SideBadge side={t.side} />
-                    </td>
-                    <td className="px-4 py-3 text-secondary">{t.entry_date}</td>
-                    <td className="px-4 py-3 text-secondary">₹{Number(t.entry_price).toFixed(2)}</td>
-                    <td className="px-4 py-3 text-accent font-medium">₹{Number(t.target_price).toFixed(2)}</td>
-                    <td className="px-4 py-3 text-tertiary font-medium">₹{Number(t.stop_loss_price).toFixed(2)}</td>
-                  </tr>
-                ))}
+                {openTrades.map((t) => {
+                  const currentPrice =
+                    toPositivePrice(t.current_price) ??
+                    recPriceBySymbol.get(normalizeSymbolKey(t.symbol)) ??
+                    null;
+
+                  return (
+                    <tr key={t.id} className="border-b border-border last:border-0">
+                      <td className="px-4 py-3 font-medium text-foreground">{t.symbol}</td>
+                      <td className="px-4 py-3">
+                        <SideBadge side={t.side} />
+                      </td>
+                      <td className="px-4 py-3 text-secondary">{t.entry_date}</td>
+                      <td className="px-4 py-3 text-secondary">₹{Number(t.entry_price).toFixed(2)}</td>
+                      <td className="px-4 py-3 text-foreground">
+                        {currentPrice !== null ? `₹${currentPrice.toFixed(2)}` : "—"}
+                      </td>
+                      <td className="px-4 py-3 text-accent font-medium">₹{Number(t.target_price).toFixed(2)}</td>
+                      <td className="px-4 py-3 text-tertiary font-medium">₹{Number(t.stop_loss_price).toFixed(2)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
