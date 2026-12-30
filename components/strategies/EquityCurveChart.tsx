@@ -1,4 +1,6 @@
-import { useId } from "react";
+"use client";
+
+import { useId, useState, type MouseEvent } from "react";
 
 export type ChartPoint = {
   date: string; // YYYY-MM-DD
@@ -64,9 +66,21 @@ function endLabel(value: number): string {
   return `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}%`;
 }
 
-function pctLabel(t: number): string {
-  const p = Math.round(t - 100);
-  return p > 0 ? `+${p}%` : `${p}%`;
+function formatPctTick(t: number, decimals: number): string {
+  const val = Math.abs(t - 100) < 1e-6 ? 0 : t - 100;
+  const text = decimals === 0 ? `${Math.round(val)}` : val.toFixed(decimals);
+  return val > 0 ? `+${text}%` : `${text}%`;
+}
+
+function fullDate(iso: string): string {
+  const d = new Date(iso + "T00:00:00Z");
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(d);
 }
 
 function shortDate(iso: string): string {
@@ -299,6 +313,8 @@ function MultiSeriesChart({
   series: CleanSeries[];
   height: number;
 }) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
   const allDates = Array.from(
     new Set(series.flatMap((s) => s.points.map((p) => p.date))),
   ).sort();
@@ -333,6 +349,11 @@ function MultiSeriesChart({
   const y = (v: number) => PAD_TOP + (1 - (v - min) / span) * plotH;
 
   const gridlines = niceTicks(min, max);
+  const minStep =
+    gridlines.length >= 2
+      ? Math.min(...gridlines.slice(1).map((g, i) => Math.abs(g - gridlines[i])))
+      : 1;
+  const tickDecimals = minStep < 0.1 ? 2 : minStep < 1 ? 1 : 0;
 
   // X labels: start, month boundaries only.
   const labelIdx = (() => {
@@ -356,7 +377,6 @@ function MultiSeriesChart({
 
   const names = series.map((s) => s.name).join(", ");
 
-
   const labelPositions = staggerLabels(
     series.map((s) => ({
       key: s.name,
@@ -364,8 +384,46 @@ function MultiSeriesChart({
     })),
   );
 
+  const handleMouseMove = (e: MouseEvent<HTMLDivElement>) => {
+    if (m === 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const relX = ((e.clientX - rect.left) / rect.width) * VIEW_W;
+    const plotW = VIEW_W - PAD_LEFT - PAD_RIGHT;
+    const ratio = Math.max(0, Math.min(1, (relX - PAD_LEFT) / plotW));
+    setHoveredIdx(m === 1 ? 0 : Math.round(ratio * (m - 1)));
+  };
+
+  const hoveredDate = hoveredIdx !== null ? allDates[hoveredIdx] : null;
+  const hoveredX = hoveredDate ? xDate(hoveredDate) : null;
+  const hoveredEntries =
+    hoveredDate !== null
+      ? series
+          .map((s, si) => {
+            // Find the latest point on or before hoveredDate (only after series starts).
+            let match: ChartPoint | null = null;
+            for (const p of s.points) {
+              if (p.date <= hoveredDate) match = p;
+              else break;
+            }
+            if (!match) return null;
+            return {
+              name: s.name,
+              color: s.color ?? SERIES_COLORS[si % SERIES_COLORS.length],
+              value: match.value,
+              pointY: y(match.value),
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null)
+      : [];
+
   return (
-    <div className="relative w-full" style={{ height }}>
+    <div
+      className="relative w-full"
+      style={{ height }}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={() => setHoveredIdx(null)}
+    >
       <svg
         width="100%"
         height={height}
@@ -374,90 +432,115 @@ function MultiSeriesChart({
         role="img"
         aria-label={`Equity curves, ${allDates[0]} to ${allDates[m - 1]}: ${names}`}
       >
-      <title>{`Equity curves for ${names}, ${allDates[0]} to ${allDates[m - 1]}`}</title>
-      {gridlines.map((g) => {
-        const isBaseline = Math.abs(g - 100) < 1e-6;
-        return (
-          <line
-            key={g}
-            x1={PAD_LEFT}
-            x2={VIEW_W - PAD_RIGHT}
-            y1={y(g)}
-            y2={y(g)}
-            stroke="currentColor"
-            strokeWidth={isBaseline ? 1.5 : 1}
-            strokeDasharray={undefined}
-            vectorEffect="non-scaling-stroke"
-            className={isBaseline ? "text-foreground/20" : "text-border"}
-          />
-        );
-      })}
-      {series.map((s, si) => {
-        const color = s.color ?? SERIES_COLORS[si % SERIES_COLORS.length];
-        const isPrimary = s.emphasis !== "secondary";
-        const d = s.points
-          .map((p, i) => `${i === 0 ? "M" : "L"}${xDate(p.date).toFixed(2)},${y(p.value).toFixed(2)}`)
-          .join(" ");
-        const lastPt = s.points[s.points.length - 1];
-        return (
-          <g key={`${si}-${s.name}`}>
-            <path
-              d={d}
-              fill="none"
-              stroke={color}
-              strokeWidth={isPrimary ? 3 : 1.5}
-              strokeDasharray={isPrimary ? undefined : "4 4"}
-              strokeLinejoin="round"
-              strokeLinecap="round"
+        <title>{`Equity curves for ${names}, ${allDates[0]} to ${allDates[m - 1]}`}</title>
+        {gridlines.map((g) => {
+          const isBaseline = Math.abs(g - 100) < 1e-6;
+          return (
+            <line
+              key={g}
+              x1={PAD_LEFT}
+              x2={VIEW_W - PAD_RIGHT}
+              y1={y(g)}
+              y2={y(g)}
+              stroke="currentColor"
+              strokeWidth={isBaseline ? 1.5 : 1}
+              strokeDasharray={undefined}
               vectorEffect="non-scaling-stroke"
-              opacity={isPrimary ? 1 : 0.9}
+              className={isBaseline ? "text-foreground/20" : "text-border"}
             />
+          );
+        })}
+        {hoveredX !== null && (
+          <line
+            x1={hoveredX}
+            x2={hoveredX}
+            y1={PAD_TOP}
+            y2={PAD_TOP + plotH}
+            stroke="currentColor"
+            strokeWidth={1}
+            strokeDasharray="2 2"
+            vectorEffect="non-scaling-stroke"
+            className="text-tertiary/60"
+          />
+        )}
+        {series.map((s, si) => {
+          const color = s.color ?? SERIES_COLORS[si % SERIES_COLORS.length];
+          const isPrimary = s.emphasis !== "secondary";
+          const d = s.points
+            .map((p, i) => `${i === 0 ? "M" : "L"}${xDate(p.date).toFixed(2)},${y(p.value).toFixed(2)}`)
+            .join(" ");
+          const lastPt = s.points[s.points.length - 1];
+          return (
+            <g key={`${si}-${s.name}`}>
+              <path
+                d={d}
+                fill="none"
+                stroke={color}
+                strokeWidth={isPrimary ? 3 : 1.5}
+                strokeDasharray={isPrimary ? undefined : "4 4"}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+                opacity={isPrimary ? 1 : 0.9}
+              />
+              <circle
+                cx={xDate(lastPt.date)}
+                cy={y(lastPt.value)}
+                r={3.5}
+                fill={color}
+              />
+              <text
+                x={xDate(lastPt.date) + 8}
+                y={(labelPositions.get(s.name) ?? y(lastPt.value)) + 4}
+                fontSize={11}
+                fontWeight={500}
+                fill={color}
+              >
+                {endLabel(lastPt.value)}
+              </text>
+            </g>
+          );
+        })}
+        {hoveredX !== null &&
+          hoveredEntries.map((entry) => (
             <circle
-              cx={xDate(lastPt.date)}
-              cy={y(lastPt.value)}
-              r={3.5}
-              fill={color}
+              key={`hover-${entry.name}`}
+              cx={hoveredX}
+              cy={entry.pointY}
+              r={4}
+              fill={entry.color}
+              stroke="var(--color-surface)"
+              strokeWidth={1.5}
             />
-            <text
-              x={xDate(lastPt.date) + 8}
-              y={(labelPositions.get(s.name) ?? y(lastPt.value)) + 4}
-              fontSize={11}
-              fontWeight={500}
-              fill={color}
-            >
-              {endLabel(lastPt.value)}
-            </text>
-          </g>
-        );
-      })}
-      {labelIdx.map((pos, k) => (
-        <text
-          key={`${pos}-${allDates[pos]}`}
-          x={
-            m === 1
-              ? VIEW_W / 2
-              : PAD_LEFT + (pos / (m - 1)) * (VIEW_W - PAD_LEFT - PAD_RIGHT)
-          }
-          y={PAD_TOP + plotH + 15}
-          textAnchor={anchor(k)}
-          fontSize={10}
-          fontWeight={500}
-          fill="currentColor"
-          className="text-tertiary"
-        >
-          {shortDate(allDates[pos])}
-        </text>
-      ))}
+          ))}
+        {labelIdx.map((pos, k) => (
+          <text
+            key={`${pos}-${allDates[pos]}`}
+            x={
+              m === 1
+                ? VIEW_W / 2
+                : PAD_LEFT + (pos / (m - 1)) * (VIEW_W - PAD_LEFT - PAD_RIGHT)
+            }
+            y={PAD_TOP + plotH + 15}
+            textAnchor={anchor(k)}
+            fontSize={10}
+            fontWeight={500}
+            fill="currentColor"
+            className="text-tertiary"
+          >
+            {shortDate(allDates[pos])}
+          </text>
+        ))}
       </svg>
-      {Array.from(new Set(gridlines.map(pctLabel))).map((label) => {
-        const g = gridlines.find((t) => pctLabel(t) === label);
+      {Array.from(new Set(gridlines.map((g) => formatPctTick(g, tickDecimals)))).map((label) => {
+        const g = gridlines.find((t) => formatPctTick(t, tickDecimals) === label);
         if (g === undefined) return null;
         return (
           <span
             key={`yp-${label}`}
-            className="absolute -translate-y-1/2 text-[11px] leading-none text-tertiary"
+            className="pointer-events-none absolute text-[11px] leading-none text-tertiary"
             style={{
-              top: `${y(g)}px`,
+              top: `${(y(g) / height) * 100}%`,
               left: `calc(${(PAD_LEFT / VIEW_W) * 100}% - 6px)`,
               transform: "translateX(-100%) translateY(-50%)",
             }}
@@ -466,6 +549,33 @@ function MultiSeriesChart({
           </span>
         );
       })}
+      {hoveredDate !== null && hoveredX !== null && hoveredEntries.length > 0 && (
+        <div
+          className="pointer-events-none absolute top-2 z-10 min-w-[148px] rounded-md border border-border bg-surface/95 px-3 py-2 text-xs shadow-sm backdrop-blur-sm"
+          style={
+            hoveredX > VIEW_W * 0.55
+              ? { right: `calc(${100 - (hoveredX / VIEW_W) * 100}% + 10px)` }
+              : { left: `calc(${(hoveredX / VIEW_W) * 100}% + 10px)` }
+          }
+        >
+          <p className="mb-1.5 font-medium text-foreground">{fullDate(hoveredDate)}</p>
+          <div className="space-y-1">
+            {hoveredEntries.map((entry) => (
+              <div key={entry.name} className="flex items-center justify-between gap-4">
+                <span className="flex items-center gap-1.5 text-secondary">
+                  <span
+                    aria-hidden
+                    className="inline-block h-2 w-2 rounded-full"
+                    style={{ backgroundColor: entry.color }}
+                  />
+                  <span>{entry.name}</span>
+                </span>
+                <span className="font-medium text-foreground">{endLabel(entry.value)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

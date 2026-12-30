@@ -26,6 +26,19 @@ function toPositivePrice(value: unknown): number | null {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
+function computeUnrealizedPnlPct(
+  side: unknown,
+  entryPrice: unknown,
+  currentPrice: number | null,
+): number | null {
+  const entry = toPositivePrice(entryPrice);
+  if (entry === null || currentPrice === null || currentPrice <= 0) return null;
+  const normalizedSide = normalizeSide(side);
+  return normalizedSide === "SELL"
+    ? ((entry - currentPrice) / entry) * 100
+    : ((currentPrice - entry) / entry) * 100;
+}
+
 function SideBadge({ side }: { side: unknown }) {
   const normalized = normalizeSide(side);
   const isSell = normalized === "SELL";
@@ -90,34 +103,55 @@ export default async function FreeManualStrategyPage() {
   let chartSeries: ChartSeries[] = [];
 
   if (strategy) {
-    // 1. Fetch Portfolio Data
+    // 1. Fetch every dated portfolio point chronologically
     const { data: perf } = await admin
       .from("strategy_performance")
       .select("date, total_value")
       .eq("strategy_id", strategy.id)
       .order("date", { ascending: true });
 
-    // 2. Fetch Benchmark Data
-    const benchRaw = strategy.benchmark
-      ? await getBenchmark(strategy.benchmark, WINDOW_START)
-      : [];
+    const normalizedPerf = (perf ?? [])
+      .filter((p) => typeof p?.date === "string" && p.date.length >= 10)
+      .map((p) => ({
+        date: String(p.date).slice(0, 10),
+        total_value: Number(p.total_value),
+      }))
+      .filter((p) => Number.isFinite(p.total_value) && p.total_value > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    // Deduplicate same-date rows (keep latest value if multiple exist)
+    const perfByDate = new Map<string, number>();
+    for (const p of normalizedPerf) {
+      perfByDate.set(p.date, p.total_value);
+    }
+    const portfolioRows = Array.from(perfByDate.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, total_value]) => ({ date, total_value }));
+
+    // 2. Align and rebase the benchmark to the portfolio's own start date
+    //    (instead of hardcoded WINDOW_START when the portfolio starts later)
+    const chartStartDate = portfolioRows[0]?.date ?? WINDOW_START;
+    const benchRaw =
+      portfolioRows.length >= 2 && strategy.benchmark
+        ? await getBenchmark(strategy.benchmark, chartStartDate)
+        : [];
 
     // 3. Process Portfolio Series
     const strategySeries = (() => {
-      if (!perf) return [];
-      const filtered = perf.filter((p) => p.date >= WINDOW_START);
-      if (filtered.length < 1 || filtered[0].total_value <= 0) return [];
-      const base = filtered[0].total_value;
-      return filtered.map((p) => ({
+      if (portfolioRows.length < 2 || portfolioRows[0].total_value <= 0) return [];
+      const base = portfolioRows[0].total_value;
+      return portfolioRows.map((p) => ({
         date: p.date,
         value: (100 * p.total_value) / base,
       }));
     })();
 
-    // 4. Process Benchmark Series
+    // 4. Process Benchmark Series (sliced & rebased to chartStartDate)
     const benchmarkSeries = (() => {
-      const filtered = benchRaw.filter((p) => p.date >= WINDOW_START);
-      if (filtered.length < 1 || filtered[0].close <= 0) return [];
+      const filtered = benchRaw
+        .filter((p) => p.date >= chartStartDate && Number.isFinite(p.close) && p.close > 0)
+        .sort((a, b) => a.date.localeCompare(b.date));
+      if (filtered.length < 2) return [];
       const base = filtered[0].close;
       return filtered.map((p) => ({
         date: p.date,
@@ -126,23 +160,25 @@ export default async function FreeManualStrategyPage() {
     })();
 
     // 5. Build Chart Series
-    if (strategySeries.length >= 1) {
+    if (strategySeries.length >= 2) {
       chartSeries.push({
         name: "₹1L Portfolio",
         color: "var(--color-foreground)",
         data: strategySeries,
         emphasis: "primary",
       });
-    }
-    if (benchmarkSeries.length >= 1 && strategy.benchmark) {
-      chartSeries.push({
-        name: strategy.benchmark,
-        color: "#b08900",
-        data: benchmarkSeries,
-        emphasis: "secondary",
-      });
+      if (benchmarkSeries.length >= 2 && strategy.benchmark) {
+        chartSeries.push({
+          name: strategy.benchmark,
+          color: "#b08900",
+          data: benchmarkSeries,
+          emphasis: "secondary",
+        });
+      }
     }
   }
+
+  const hasBenchmarkSeries = chartSeries.some((s) => s.emphasis === "secondary");
 
   return (
     <main>
@@ -175,7 +211,7 @@ export default async function FreeManualStrategyPage() {
                 <span aria-hidden className="inline-block h-[3px] w-6 bg-foreground" />
                 <span>₹1L Portfolio</span>
               </span>
-              {strategy?.benchmark && (
+              {hasBenchmarkSeries && strategy?.benchmark && (
                 <span className="flex items-center gap-2 text-foreground">
                   <span aria-hidden className="inline-block h-[3px] w-6 border-t-2 border-dashed border-[#b08900]" />
                   <span>{strategy.benchmark}</span>
@@ -198,6 +234,7 @@ export default async function FreeManualStrategyPage() {
                   <th className="px-4 py-3 text-left">Current Price</th>
                   <th className="px-4 py-3 text-left">Target</th>
                   <th className="px-4 py-3 text-left">Stop Loss</th>
+                  <th className="px-4 py-3 text-right">P&L %</th>
                 </tr>
               </thead>
               <tbody>
@@ -206,6 +243,7 @@ export default async function FreeManualStrategyPage() {
                     toPositivePrice(t.current_price) ??
                     recPriceBySymbol.get(normalizeSymbolKey(t.symbol)) ??
                     null;
+                  const pnlPct = computeUnrealizedPnlPct(t.side, t.entry_price, currentPrice);
 
                   return (
                     <tr key={t.id} className="border-b border-border last:border-0">
@@ -220,6 +258,17 @@ export default async function FreeManualStrategyPage() {
                       </td>
                       <td className="px-4 py-3 text-accent font-medium">₹{Number(t.target_price).toFixed(2)}</td>
                       <td className="px-4 py-3 text-tertiary font-medium">₹{Number(t.stop_loss_price).toFixed(2)}</td>
+                      <td
+                        className={`px-4 py-3 text-right font-medium ${
+                          pnlPct === null
+                            ? "text-tertiary"
+                            : pnlPct >= 0
+                              ? "text-accent"
+                              : "text-tertiary"
+                        }`}
+                      >
+                        {pnlPct === null ? "—" : `${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(2)}%`}
+                      </td>
                     </tr>
                   );
                 })}
