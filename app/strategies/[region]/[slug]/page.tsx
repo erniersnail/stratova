@@ -201,6 +201,71 @@ export default async function StrategyDetailPage({
 
   const hasAccess = existingSub?.status === "ACTIVE";
 
+  type SubscriberPosition = {
+    symbol: string;
+    entry_price: number | string | null;
+    entry_rebalance_date: string | null;
+  };
+  const positionBySymbol = new Map<
+    string,
+    { entryPrice: number | null; entryRebalanceDate: string | null }
+  >();
+  if (user && hasAccess) {
+    const { data: userPositions, error: positionsError } = await supabase
+      .from("subscriber_positions")
+      .select("symbol, entry_price, entry_rebalance_date")
+      .eq("user_id", user.id)
+      .eq("strategy_id", strategy.id)
+      .is("closed_at", null);
+
+    if (positionsError) {
+      console.error(
+        "[strategies] subscriber_positions query failed:",
+        positionsError.message,
+      );
+    }
+
+    for (const pos of (userPositions as SubscriberPosition[] | null) ?? []) {
+      const key = String(pos.symbol ?? "").trim().toUpperCase();
+      if (!key) continue;
+      const rawPrice = pos.entry_price;
+      const parsed =
+        rawPrice !== null && rawPrice !== undefined && rawPrice !== ""
+          ? Number(rawPrice)
+          : NaN;
+      const entryPrice = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      positionBySymbol.set(key, {
+        entryPrice,
+        entryRebalanceDate: pos.entry_rebalance_date ?? null,
+      });
+    }
+  }
+
+  const resolveEntry = (r: Recommendation) => {
+    const pos = positionBySymbol.get(String(r.symbol ?? "").trim().toUpperCase());
+    if (pos && pos.entryPrice !== null) {
+      return {
+        entryPrice: pos.entryPrice,
+        entryDate: pos.entryRebalanceDate ?? r.as_of,
+      };
+    }
+
+    const isNew =
+      existingSub?.started_at &&
+      r.as_of &&
+      new Date(existingSub.started_at) >= new Date(r.as_of);
+    const rawFallback = isNew ? r.rebalance_price || r.price : r.price;
+    const parsedFallback =
+      rawFallback !== null && rawFallback !== undefined ? Number(rawFallback) : NaN;
+    return {
+      entryPrice:
+        Number.isFinite(parsedFallback) && parsedFallback > 0
+          ? parsedFallback
+          : null,
+      entryDate: pos?.entryRebalanceDate ?? r.as_of,
+    };
+  };
+
   let teaserPicks: { id: string; returnPct: number | null }[] = [];
   if (!hasAccess) {
     try {
@@ -259,9 +324,12 @@ export default async function StrategyDetailPage({
       key: "price",
       header: "Strategy Entry",
       render: (r: Recommendation) => {
-        const isNew = existingSub?.started_at && r.as_of && new Date(existingSub.started_at) >= new Date(r.as_of);
-        const displayPrice = isNew ? (r.rebalance_price || r.price) : r.price;
-        return <span className="text-foreground">{displayPrice !== null ? Number(displayPrice).toFixed(2) : "—"}</span>;
+        const { entryPrice } = resolveEntry(r);
+        return (
+          <span className="text-foreground">
+            {entryPrice !== null ? entryPrice.toFixed(2) : "—"}
+          </span>
+        );
       },
     },
     {
@@ -275,9 +343,18 @@ export default async function StrategyDetailPage({
       key: "return",
       header: "Returns",
       render: (r: Recommendation) => {
-        const isNew = existingSub?.started_at && r.as_of && new Date(existingSub.started_at) >= new Date(r.as_of);
-        const displayEntry = isNew ? (r.rebalance_price || r.price) : r.price;
-        const ret = r.current_price && displayEntry ? ((r.current_price / displayEntry) - 1) * 100 : null;
+        const { entryPrice } = resolveEntry(r);
+        const currentPrice =
+          r.current_price !== null && r.current_price !== undefined
+            ? Number(r.current_price)
+            : NaN;
+        const ret =
+          Number.isFinite(currentPrice) &&
+          currentPrice > 0 &&
+          entryPrice !== null &&
+          entryPrice > 0
+            ? ((currentPrice / entryPrice) - 1) * 100
+            : null;
         if (ret === null) return <span className="text-foreground">—</span>;
         const isPos = ret >= 0;
         return (
@@ -312,9 +389,10 @@ export default async function StrategyDetailPage({
     {
       key: "rebalance_date",
       header: "Rebalance date",
-      render: (r: Recommendation) => (
-        <span className="text-foreground">{formatDate(r.as_of)}</span>
-      ),
+      render: (r: Recommendation) => {
+        const { entryDate } = resolveEntry(r);
+        return <span className="text-foreground">{formatDate(entryDate)}</span>;
+      },
     },
     {
       key: "valid_until",
